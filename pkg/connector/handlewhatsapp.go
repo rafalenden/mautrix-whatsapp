@@ -19,6 +19,7 @@ package connector
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -543,12 +544,17 @@ func (wa *WhatsAppClient) handleWAReceipt(ctx context.Context, evt *events.Recei
 		}
 	}
 	for _, id := range evt.MessageIDs {
+		own := len(targets)
 		targets = append(targets, waid.MakeMessageID(evt.Chat, messageSender, id))
 		if !chatAlt.IsEmpty() {
 			targets = append(targets, waid.MakeMessageID(chatAlt, messageSender, id))
 		}
 		if !messageSenderAlt.IsEmpty() {
 			targets = append(targets, waid.MakeMessageID(evt.Chat, messageSenderAlt, id))
+		}
+		// A receipt for an edit is one for the message it edits (editreceipts.go).
+		if edited := wa.editedMessage(ctx, evt.Chat, id, targets[own:]); edited != "" && !slices.Contains(targets, edited) {
+			targets = append(targets, edited)
 		}
 	}
 	senderLID := evt.Sender
