@@ -304,6 +304,10 @@ func (wa *WhatsAppClient) HandleMatrixEdit(ctx context.Context, edit *bridgev2.M
 	if other := wa.otherLoginInGroup(ctx, edit.Portal, err); other != nil {
 		return other.HandleMatrixEdit(ctx, edit)
 	}
+	if err == nil {
+		// Receipts will name the edit, not the message (editreceipts.go).
+		noteEdit(edit.EditTarget, editID)
+	}
 	return wa.wrapSendError(err)
 }
 
