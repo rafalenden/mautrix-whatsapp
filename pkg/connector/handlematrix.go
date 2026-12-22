@@ -727,7 +727,18 @@ func (wa *WhatsAppClient) HandleMatrixDeleteChat(ctx context.Context, msg *bridg
 		return err
 	}
 	defer wa.mcTrack(msg, time.Now(), &retErr)
-	return wrapWhatsAppError(wa.Client.SendAppState(ctx, appstate.BuildDeleteChat(chatJID, lastTS, lastKey, true)))
+	err = wa.Client.SendAppState(ctx, appstate.BuildDeleteChat(chatJID, lastTS, lastKey, true))
+	if err != nil {
+		return wrapWhatsAppError(err)
+	}
+	// Messages from the phone's history sync are kept until they're backfilled. Any
+	// left would come back if someone writes in the chat again. Deleting the
+	// conversation deletes them with it.
+	err = wa.Main.DB.Conversation.Delete(ctx, wa.UserLogin.ID, chatJID)
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to delete history sync data of deleted chat")
+	}
+	return nil
 }
 
 func (wa *WhatsAppClient) HandleMatrixBlockUser(ctx context.Context, msg *bridgev2.MatrixBlockUser) error {
