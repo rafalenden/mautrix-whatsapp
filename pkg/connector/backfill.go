@@ -401,11 +401,13 @@ func (wa *WhatsAppClient) handleWAHistorySync(
 					Ints32("set_fields", shape.ProtoFields(rawMsg.GetMessage())).
 					Ints32("set_key_fields", shape.ProtoFields(rawMsg.GetMessage().GetKey())).
 					Msg("Dropping historical message due to parse error")
+				wa.journalHistoryMessage(jid, rawMsg.GetMessage(), true)
 				log.Trace().
 					Any("web_message_info", rawMsg.GetMessage()).
 					Msg("Content of event that failed to parse")
 				continue
 			}
+			wa.journalHistoryMessage(jid, rawMsg.GetMessage(), false)
 			if firstItemTime.IsZero() {
 				firstItemTime = msgEvt.Info.Timestamp
 			}

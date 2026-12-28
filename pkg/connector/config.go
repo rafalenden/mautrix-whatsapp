@@ -53,6 +53,7 @@ type Config struct {
 	MaxMemberSync               int           `yaml:"max_member_sync"`
 	LazyAvatars                 bool          `yaml:"lazy_avatars"`
 	ResetUnrecoverableAppState  bool          `yaml:"reset_unrecoverable_app_state"`
+	JournalDir                  string        `yaml:"journal_dir"`
 
 	AnimatedSticker msgconv.AnimatedStickerConfig `yaml:"animated_sticker"`
 
@@ -131,6 +132,7 @@ func upgradeConfig(helper up.Helper) {
 	helper.Copy(up.Int, "max_member_sync")
 	helper.Copy(up.Bool, "lazy_avatars")
 	helper.Copy(up.Bool, "reset_unrecoverable_app_state")
+	helper.Copy(up.Str|up.Null, "journal_dir")
 
 	helper.Copy(up.Str, "animated_sticker", "target")
 	helper.Copy(up.Int, "animated_sticker", "args", "width")
