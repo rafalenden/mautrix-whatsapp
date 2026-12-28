@@ -1,7 +1,6 @@
 package connector
 
 import (
-	"bytes"
 	"cmp"
 	"compress/flate"
 	"compress/zlib"
@@ -34,7 +33,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
-	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/simplevent"
 	"maunium.net/go/mautrix/event"
@@ -221,7 +219,9 @@ func (wa *WhatsAppClient) downloadAndSaveWAHistorySyncData(ctx context.Context, 
 	}
 	if blob.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND {
 		wa.finishOnDemandHistorySyncRequest(evt.GetPeerDataRequestSessionID())
-		wa.handleOnDemandHistorySync(ctx, blob)
+		if !wa.handleSharedHistorySync(ctx, evt.GetPeerDataRequestSessionID(), blob) {
+			wa.handleOnDemandHistorySync(ctx, blob)
+		}
 		if err = wa.Main.DB.HSNotif.Delete(ctx, rowid); err != nil {
 			log.Err(err).Msg("Failed to delete queued on-demand history sync notification")
 		} else if err = wa.Client.DeleteMedia(ctx, whatsmeow.MediaHistory, evt.GetDirectPath(), evt.GetFileEncSHA256(), evt.GetEncHandle()); err != nil {
@@ -1219,87 +1219,6 @@ func (wa *WhatsAppClient) convertHistoryBundle(ctx context.Context, portal *brid
 		msg.Sender = sharer
 	}
 	return resp, nil
-}
-
-func (wa *WhatsAppClient) handleMessageHistoryBundle(ctx context.Context, info types.MessageInfo, bundle *waE2E.MessageHistoryBundle) {
-	log := zerolog.Ctx(ctx).With().
-		Str("action", "handle message history bundle").
-		Str("message_id", info.ID).
-		Stringer("chat_jid", info.Chat).
-		Logger()
-	ctx = log.WithContext(ctx)
-	ownJID, ownLID := wa.JID.ToNonAD(), wa.GetLID().ToNonAD()
-	isReceiver := slices.ContainsFunc(bundle.GetMessageHistoryMetadata().GetHistoryReceivers(), func(receiver string) bool {
-		jid, err := types.ParseJID(receiver)
-		return err == nil && (jid.ToNonAD() == ownJID || jid.ToNonAD() == ownLID)
-	})
-	if info.Chat.Server != types.GroupServer || !isReceiver {
-		log.Debug().Msg("Ignoring message history bundle that isn't for us")
-		return
-	}
-	data, err := wa.Client.Download(ctx, bundle)
-	if err != nil {
-		log.Err(err).Msg("Failed to download message history bundle")
-		return
-	}
-	reader, err := zlib.NewReader(bytes.NewReader(data))
-	if err == nil {
-		data, err = io.ReadAll(io.LimitReader(reader, 64*1024*1024+1))
-	}
-	if err == nil && len(data) > 64*1024*1024 {
-		err = fmt.Errorf("message history bundle is too large: %d bytes", len(data))
-	}
-	if err != nil {
-		log.Err(err).Msg("Failed to decompress message history bundle")
-		return
-	}
-	var history waGroupHistory.GroupHistory
-	if err = proto.Unmarshal(data, &history); err != nil {
-		log.Err(err).Msg("Failed to unmarshal message history bundle")
-		return
-	} else if len(history.GetMessages()) == 0 {
-		log.Debug().Msg("Message history bundle is empty")
-		return
-	}
-	history.Messages = slices.DeleteFunc(history.Messages, func(msg *waWeb.WebMessageInfo) bool {
-		return msg.GetKey().GetRemoteJID() != info.Chat.String()
-	})
-	if len(history.Messages) == 0 {
-		log.Debug().Msg("Message history bundle has no messages for this chat")
-		return
-	}
-	sender := info.Sender.String()
-	for _, msg := range history.Messages {
-		if msg.GetKey().GetFromMe() {
-			msg.Key.FromMe = proto.Bool(false)
-			msg.Participant = proto.String(sender)
-		} else if msg.Key != nil && msg.GetParticipant() == "" && msg.Key.GetParticipant() == "" {
-			msg.Key.FromMe = proto.Bool(true)
-		}
-		for _, reaction := range msg.GetReactions() {
-			if reaction.GetKey().GetFromMe() {
-				reaction.Key.FromMe = proto.Bool(false)
-				reaction.Key.Participant = proto.String(sender)
-			} else if reaction.Key != nil && reaction.Key.GetParticipant() == "" {
-				reaction.Key.FromMe = proto.Bool(true)
-			}
-		}
-	}
-	log.Debug().Int("message_count", len(history.Messages)).Msg("Received message history bundle")
-	wa.UserLogin.QueueRemoteEvent(&simplevent.ChatResync{
-		EventMeta: simplevent.EventMeta{
-			Type:         bridgev2.RemoteEventChatResync,
-			PortalKey:    wa.makeWAPortalKey(info.Chat),
-			CreatePortal: true,
-			LogContext: func(c zerolog.Context) zerolog.Context {
-				return c.Str("history_bundle_id", info.ID)
-			},
-		},
-		CheckNeedsBackfillFunc: func(ctx context.Context, latestMessage *database.Message) (bool, error) {
-			return true, nil
-		},
-		BundledBackfillData: &historyBundle{History: &history, Sharer: info.Sender},
-	})
 }
 
 func (wa *WhatsAppClient) convertHistorySyncMessage(
